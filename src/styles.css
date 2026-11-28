@@ -745,3 +745,8 @@ kbd { font-family: var(--display); font-weight: 700; background: var(--panel-3);
 .cal-link.ok { border-color: rgba(0,200,140,.45); }
 .focus-overlay .cal-link, .focus .cal-link { max-width: 420px; margin-inline: auto; text-align: center; }
 .focus-overlay .cal-link .row, .focus .cal-link .row { justify-content: center; }
+
+/* Créer en glissant dans la grille */
+.tg-col { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.tg-ghost { position: absolute; left: 2px; right: 2px; border-radius: 8px; background: color-mix(in srgb, var(--accent, #7c5cff) 28%, transparent); border: 2px dashed var(--accent, #7c5cff); z-index: 5; pointer-events: none; display: flex; align-items: flex-start; padding: 3px 6px; }
+.tg-ghost span { font-size: 11px; font-weight: 700; }

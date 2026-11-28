@@ -2,6 +2,7 @@
  * Grille horaire (1 colonne = Journée, 7 colonnes = Semaine).
  * Glisser-déposer : souris / trackpad sur toute la carte, au doigt par la poignée ⠿ (le reste de la carte laisse défiler).
  * Un déplacement ne concerne que cette occurrence (annulable).
+ * Créer : glisser sur une zone vide (souris), ou appui long puis glisser (au doigt), comme dans Google Agenda.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from "react";
 import { DAY_SHORT, fromMin, nowMin, parse, toMin, today, weekday, type ISODate } from "../lib/dates";
@@ -77,6 +78,69 @@ export default function TimeGrid({ dates, ppm = 1, compact = false }: { dates: I
   }, [dates[0], ppm]);
 
   const height = (END_H - START_H) * 60 * ppm;
+
+  /* ---------- création par glisser sur le vide ---------- */
+  const SNAP = 15;
+  const [ghost, setGhost] = useState<{ col: number; a: number; b: number } | null>(null);
+  const creating = useRef<{ col: number; a: number; id: number; touch: boolean; armed: boolean; x: number; y: number; timer?: number; el: HTMLElement } | null>(null);
+  const minAt = (el: HTMLElement, y: number) => {
+    const r = el.getBoundingClientRect();
+    const m = START_H * 60 + (y - r.top) / ppm;
+    return Math.max(START_H * 60, Math.min(END_H * 60 - SNAP, Math.floor(m / SNAP) * SNAP));
+  };
+  const range = (g: { a: number; b: number }) => ({ s: Math.min(g.a, g.b), e: Math.max(g.a, g.b) + SNAP });
+  // au doigt, une fois l'appui long armé, on bloque le défilement pour pouvoir étirer le créneau
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const block = (e: TouchEvent) => { if (creating.current?.armed) e.preventDefault(); };
+    el.addEventListener("touchmove", block, { passive: false });
+    return () => el.removeEventListener("touchmove", block);
+  }, []);
+  const cDown = (e: RPE<HTMLDivElement>, col: number) => {
+    if ((e.target as HTMLElement).closest(".blk")) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const el = e.currentTarget;
+    const a = minAt(el, e.clientY);
+    const touch = e.pointerType !== "mouse";
+    const c = { col, a, id: e.pointerId, touch, armed: !touch, x: e.clientX, y: e.clientY, el };
+    creating.current = c;
+    if (touch) {
+      (c as { timer?: number }).timer = window.setTimeout(() => {
+        if (creating.current !== c) return;
+        c.armed = true;
+        try { el.setPointerCapture(c.id); } catch { /* rien */ }
+        navigator.vibrate?.(10);
+        setGhost({ col, a, b: a + 45 });
+      }, 420);
+    } else {
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    }
+  };
+  const cMove = (e: RPE<HTMLDivElement>) => {
+    const c = creating.current;
+    if (!c || c.id !== e.pointerId) return;
+    if (!c.armed) {
+      if (Math.hypot(e.clientX - c.x, e.clientY - c.y) > 8) { clearTimeout(c.timer); creating.current = null; }
+      return;
+    }
+    if (!c.touch && !ghost && Math.abs(e.clientY - c.y) < 4) return;
+    setGhost({ col: c.col, a: c.a, b: minAt(c.el, e.clientY) });
+  };
+  const cEnd = (e: RPE<HTMLDivElement>, cancel = false) => {
+    const c = creating.current;
+    if (!c || c.id !== e.pointerId) return;
+    clearTimeout(c.timer);
+    creating.current = null;
+    const g = ghost;
+    setGhost(null);
+    if (cancel || !c.armed) return;
+    // clic simple (souris) ou appui long sans glisser : créneau d'1 h
+    const { s: st, e: en } = g && g.b !== g.a ? range(g) : { s: c.a, e: Math.min(END_H * 60, c.a + 60) };
+    lastPointer.current = "drag";
+    open({ kind: "new", defaults: { date: dates[c.col], start: fromMin(st), end: fromMin(Math.min(en, 23 * 60 + 59)) } });
+  };
 
   const onDown = (e: RPE, key: string, handle: boolean) => {
     lastPointer.current = e.pointerType;
@@ -159,7 +223,17 @@ export default function TimeGrid({ dates, ppm = 1, compact = false }: { dates: I
           <div className="tg-cols" ref={cols} style={{ gridTemplateColumns: `repeat(${dates.length}, 1fr)` }}>
             {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} className="tg-line" style={{ top: i * 60 * ppm }} />)}
             {dates.map((d, ci) => (
-              <div key={d} className={`tg-col ${d === t ? "today" : ""}`}>
+              <div key={d} className={`tg-col ${d === t ? "today" : ""}`}
+                onPointerDown={(e) => cDown(e, ci)} onPointerMove={cMove} onPointerUp={(e) => cEnd(e)} onPointerCancel={(e) => cEnd(e, true)}
+                onContextMenu={(e) => creating.current && e.preventDefault()}>
+                {ghost?.col === ci && (() => {
+                  const { s: gs, e: ge } = range(ghost);
+                  return (
+                    <div className="tg-ghost" style={{ top: (gs - START_H * 60) * ppm, height: Math.max(14, (ge - gs) * ppm - 2) }}>
+                      <span>{fromMin(gs)}–{fromMin(Math.min(ge, 23 * 60 + 59))}</span>
+                    </div>
+                  );
+                })()}
                 {layout(byDay[ci], ppm).map((o) => {
                   const c = cats.get(o.cat);
                   const dragging = drag?.key === o.key;
